@@ -11,7 +11,8 @@ import {
     DashboardContract,
     ClientPreferencesResponse,
 } from "@/lib/types";
-import { getClientImageSrc } from "@/lib/clientImage";
+import { getAvatarImageSrc, getClientImageSrc } from "@/lib/clientImage";
+import { USER_ROLE } from "@/app/utils/constants";
 import ControlPanel from "./panel/ControlPanel";
 
 // ============================================================================
@@ -244,9 +245,12 @@ export default function HomePanel() {
             selectedClientId &&
             companyData &&
             clientPreferences &&
-            !companyData.clients.some(
+            !companyData.clients.flatMap((client) => [
+                client,
+                ...(client.relatedClients ?? []),
+            ]).some(
                 (client) =>
-                    client.id === selectedClientId &&
+                    (client.nodeId ?? client.id) === selectedClientId &&
                     (includeArchivedClients ||
                         (clientPreferences.preferencesByClientId[client.id]
                             ?.archived ??
@@ -302,13 +306,21 @@ export default function HomePanel() {
 
         const { width, height } = dimensions;
         const { central } = companyData;
-        const clients: DashboardClient[] = companyData.clients.filter(
+        const enterprises = companyData.clients.filter(
             (client) =>
                 includeArchivedClients ||
                 (clientPreferences.preferencesByClientId[client.id]
                     ?.archived ??
                     client.archived) !== true
         );
+        const clients: DashboardClient[] = enterprises.flatMap((enterprise) => [
+            enterprise,
+            ...(enterprise.relatedClients ?? []).filter((client) =>
+                includeArchivedClients ||
+                (clientPreferences.preferencesByClientId[client.id]?.archived ??
+                    client.archived) !== true
+            ),
+        ]);
 
         const svg = d3.select(svgRef.current);
         svg
@@ -370,7 +382,7 @@ export default function HomePanel() {
         clients.forEach((client) => {
             clientClipDefs
                 .append("clipPath")
-                .attr("id", `clip-${client.id}`)
+                .attr("id", `clip-${client.nodeId ?? client.id}`)
                 .append("circle")
                 .attr("r", 20);
         });
@@ -378,11 +390,11 @@ export default function HomePanel() {
         // --- Construcción de nodos y enlaces ------------------------------------
         const nodes: GraphNode[] = [
             { ...central, type: "company" },
-            ...clients.map((c): GraphNode => ({ ...c, type: "client", power: 0, efficiency: 0 })),
+            ...clients.map((c): GraphNode => ({ ...c, id: c.nodeId ?? c.id, type: "client", power: 0, efficiency: 0 })),
         ];
 
         const activeClientData = selectedClientId
-            ? clients.find((c) => c.id === selectedClientId)
+            ? clients.find((c) => (c.nodeId ?? c.id) === selectedClientId)
             : undefined;
 
         if (activeClientData?.contracts) {
@@ -394,7 +406,7 @@ export default function HomePanel() {
                     profitability: contract.profitability,
                     notifications: contract.notifications,
                     type: "contract",
-                    parentId: activeClientData.id,
+                    parentId: activeClientData.nodeId ?? activeClientData.id,
                     health: contract.profitability ?? 50,
                     power: 0,
                     efficiency: 0,
@@ -405,17 +417,17 @@ export default function HomePanel() {
         }
 
         const links: GraphLink[] = clients.map((client) => ({
-            id: `${central.id}-${client.id}`,
-            source: central.id,
-            target: client.id,
+            id: `${client.parentEnterpriseId ?? central.id}-${client.nodeId ?? client.id}`,
+            source: client.parentEnterpriseId ?? central.id,
+            target: client.nodeId ?? client.id,
             type: "connection",
         }));
 
         if (activeClientData?.contracts) {
             const contractLinks: GraphLink[] = activeClientData.contracts.map(
                 (contract: DashboardContract) => ({
-                    id: `${activeClientData.id}-${contract.id}`,
-                    source: activeClientData.id,
+                    id: `${activeClientData.nodeId ?? activeClientData.id}-${contract.id}`,
+                    source: activeClientData.nodeId ?? activeClientData.id,
                     target: contract.id,
                     type: "contract",
                 })
@@ -428,13 +440,24 @@ export default function HomePanel() {
         const centerY = height / 2;
         const clientRadius = Math.min(width, height) * 0.25;
 
-        clients.forEach((client, index) => {
-            const angle = (index / clients.length) * 2 * Math.PI;
+        enterprises.forEach((client, index) => {
+            const angle = (index / enterprises.length) * 2 * Math.PI;
             const clientNode = nodes.find((n) => n.id === client.id);
             if (clientNode) {
                 clientNode.x = centerX + Math.cos(angle) * clientRadius;
                 clientNode.y = centerY + Math.sin(angle) * clientRadius;
             }
+        });
+
+        clients.filter((client) => client.parentEnterpriseId).forEach((client) => {
+            const parent = nodes.find((node) => node.id === client.parentEnterpriseId);
+            const relatedNode = nodes.find((node) => node.id === client.nodeId);
+            if (!parent || !relatedNode) return;
+            const siblings = clients.filter((item) => item.parentEnterpriseId === client.parentEnterpriseId);
+            const angle = Math.atan2((parent.y ?? centerY) - centerY, (parent.x ?? centerX) - centerX)
+                + (siblings.indexOf(client) - (siblings.length - 1) / 2) * 0.4;
+            relatedNode.x = (parent.x ?? centerX) + Math.cos(angle) * 180;
+            relatedNode.y = (parent.y ?? centerY) + Math.sin(angle) * 180;
         });
 
         nodes
@@ -603,10 +626,15 @@ export default function HomePanel() {
             spawnClickRipple(group, color, NODE_RADIUS[d.type]);
 
             if (d.type === "company") {
-                playConsoleTone(isControlPanelOpen ? "deselect" : "select");
+                const showCentralControls =
+                    companyData.viewerRole === USER_ROLE.holding &&
+                    (selectedClientId !== null || selectedContractId !== null);
+                playConsoleTone(
+                    isControlPanelOpen && !showCentralControls ? "deselect" : "select"
+                );
                 setSelectedClientId(null);
                 setSelectedContractId(null);
-                setIsControlPanelOpen((isOpen) => !isOpen);
+                setIsControlPanelOpen((isOpen) => showCentralControls || !isOpen);
                 resetFocus();
                 return;
             }
@@ -694,15 +722,16 @@ export default function HomePanel() {
             .attr("class", "node")
             .style("cursor", "pointer")
             .style("opacity", 0)
-            .call(dragBehavior)
-            .on("click", handleNodeClick)
-            .on("mouseenter", handleNodeEnter)
-            .on("mousemove", handleNodeMove)
-            .on("mouseleave", handleNodeLeave);
+            .call(dragBehavior);
 
         nodeEnter.transition().duration(400).style("opacity", 1);
 
         const node = nodeEnter.merge(nodeSelection);
+        node
+            .on("click", handleNodeClick)
+            .on("mouseenter", handleNodeEnter)
+            .on("mousemove", handleNodeMove)
+            .on("mouseleave", handleNodeLeave);
 
         // hitbox invisible más grande para hover/click cómodo + efecto de escala
         nodeEnter
@@ -768,14 +797,44 @@ export default function HomePanel() {
         nodeEnter
             .filter((d) => d.type === "company")
             .append("image")
-            .attr("href", "/clientes/yga-neon.png")
+            .attr("class", "central-image")
             .attr("x", -25)
             .attr("y", -25)
             .attr("width", 50)
             .attr("height", 50)
             .attr("clip-path", "url(#clip-central)")
             .attr("preserveAspectRatio", "xMidYMid slice")
+            .on("error", function () {
+                console.error("No se pudo cargar la imagen del nodo central.");
+                d3.select(this).style("display", "none");
+                d3.select(this.parentElement)
+                    .select("text.central-initial")
+                    .style("display", null);
+            })
             .style("pointer-events", "none");
+
+        nodeEnter
+            .filter((d) => d.type === "company")
+            .append("text")
+            .attr("class", "central-initial")
+            .attr("text-anchor", "middle")
+            .attr("dy", "7")
+            .attr("fill", "#e6f7ff")
+            .attr("font-size", "22px")
+            .attr("font-weight", "700")
+            .style("pointer-events", "none");
+
+        node
+            .filter((d) => d.type === "company")
+            .select<SVGImageElement>("image.central-image")
+            .attr("href", (d) => getAvatarImageSrc(d.logo) || null)
+            .style("display", (d) => getAvatarImageSrc(d.logo) ? null : "none");
+
+        node
+            .filter((d) => d.type === "company")
+            .select<SVGTextElement>("text.central-initial")
+            .text((d) => d.name?.trim().charAt(0).toUpperCase() || "?")
+            .style("display", (d) => getAvatarImageSrc(d.logo) ? "none" : null);
 
         nodeEnter
             .filter((d) => d.type === "company")
@@ -789,7 +848,7 @@ export default function HomePanel() {
         nodeEnter
             .filter((d) => d.type === "client")
             .append("image")
-            .attr("href", (d) => getClientImageSrc(d.logo) || null)
+            .attr("class", "client-image")
             .attr("x", -20)
             .attr("y", -20)
             .attr("width", 40)
@@ -799,18 +858,26 @@ export default function HomePanel() {
             .style("pointer-events", "none");
 
         nodeEnter
-            .filter(
-                (d) =>
-                    d.type === "client" && !getClientImageSrc(d.logo)
-            )
+            .filter((d) => d.type === "client")
             .append("text")
-            .text((d) => d.name?.trim().charAt(0).toUpperCase() || "?")
+            .attr("class", "client-initial")
             .attr("text-anchor", "middle")
             .attr("dy", "6")
             .attr("fill", "#e6f7ff")
             .attr("font-size", "17px")
             .attr("font-weight", "700")
             .style("pointer-events", "none");
+
+        node
+            .filter((d) => d.type === "client")
+            .select<SVGImageElement>("image.client-image")
+            .attr("href", (d) => getClientImageSrc(d.logo) || null);
+
+        node
+            .filter((d) => d.type === "client")
+            .select<SVGTextElement>("text.client-initial")
+            .text((d) => d.name?.trim().charAt(0).toUpperCase() || "?")
+            .style("display", (d) => getClientImageSrc(d.logo) ? "none" : null);
 
         nodeEnter
             .filter((d) => d.type === "client")

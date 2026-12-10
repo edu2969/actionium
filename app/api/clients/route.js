@@ -1,5 +1,8 @@
 import { connectMongoDB } from "@/lib/mongodb";
 import Client from "@/models/client";
+import Holding from "@/models/holdings";
+import { auth } from "@/app/utils/auth";
+import { USER_ROLE } from "@/app/utils/constants";
 import { NextResponse } from "next/server";
 
 export async function GET(request) {
@@ -31,17 +34,42 @@ export async function GET(request) {
 
 export async function POST(req) {
     try {
+        const session = await auth();
+        if (!session?.user?.id) {
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
         await connectMongoDB();
         const params = await req.json();
-        console.log("Client POST", params);
         const res = await Client.create(params);
+        if (session.user.role === USER_ROLE.holding) {
+            try {
+                await Holding.updateOne(
+                    { userId: session.user.id },
+                    { $addToSet: { enterpriseIds: res._id } },
+                    { upsert: true, runValidators: true }
+                );
+            } catch (error) {
+                console.error("Error linking client to holding:", error);
+                try {
+                    await Client.deleteOne({ _id: res._id });
+                } catch (cleanupError) {
+                    console.error("Error removing unlinked client:", cleanupError);
+                    return NextResponse.json(
+                        { error: "No se pudo vincular el cliente ni revertir su creación. Contacta al administrador antes de reintentar." },
+                        { status: 500 }
+                    );
+                }
+                throw error;
+            }
+        }
         return NextResponse.json({            
             clientId: res._id.valueOf()
         });
     } catch (error) {
-        console.log("ERROR!", error);
-        return NextResponse.json(error.message, {
-            status: 404,
-        })
+        console.error("Error creating client:", error);
+        return NextResponse.json(
+            { error: "No se pudo guardar el cliente." },
+            { status: 500 }
+        );
     }
 }

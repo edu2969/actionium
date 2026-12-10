@@ -3,11 +3,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/app/utils/auth';
 import { connectMongoDB } from '@/lib/mongodb';
 import Client from '@/models/client';
+import Holding from '@/models/holdings';
+import User from '@/models/user';
 import Contract from '@/models/contract';
 import Project from '@/models/project';
 import Task from '@/models/task';
+import { Types } from 'mongoose';
 import { calculateContractProfitability } from '@/lib/contractProfitability';
-import { TASK_STATUS } from '@/app/utils/constants';
+import { TASK_STATUS, USER_ROLE } from '@/app/utils/constants';
 import { 
     DashboardResponse, 
     DashboardClient, 
@@ -24,28 +27,36 @@ const isClientArchived = (client: LeanClient): boolean =>
     (client.preferences?.archived ?? client.archived) === true;
 
 export async function GET(request: NextRequest): Promise<NextResponse<DashboardResponse | { error: string }>> {
-    await connectMongoDB();
     try {
         const session = await auth();
-        if (!session?.user) {
+        if (!session?.user?.id) {
             return NextResponse.json(
                 { error: 'Unauthorized' },
                 { status: 401 }
             );
         }
+        await connectMongoDB();
+
+        let centralLogo = '/clientes/yga-neon.png';
+        if (session.user.role === USER_ROLE.holding) {
+            const user = await User.findById(session.user.id, { avatarImg: 1 })
+                .lean<{ avatarImg?: string } | null>();
+            if (!user) {
+                return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+            }
+            centralLogo = user.avatarImg ?? '';
+        }
 
         // Tipar correctamente las consultas
         const includeArchived =
             request.nextUrl.searchParams.get("archived") === "true";
-        const clients = (await Client.find({ name: { $ne: "yGa" } }).lean() as unknown as LeanClient[])
+        const clientFilter = session.user.role === USER_ROLE.holding
+            ? { _id: { $in: await Holding.distinct("enterpriseIds", { userId: session.user.id }) } }
+            : { name: { $ne: "yGa" } };
+        const clients = (await Client.find(clientFilter).lean() as unknown as LeanClient[])
             .filter((client) => includeArchived || !isClientArchived(client));
 
-        const clientsWithData = await Promise.all(
-            clients.map(async (client: LeanClient) => {
-                const contracts = await Contract.find({
-                    clientId: client._id
-                }).lean() as unknown as LeanContract[];
-
+        const processClient = async (client: LeanClient, contracts: LeanContract[]): Promise<DashboardClient> => {
                 const contractsWithData: ProcessedContract[] = await Promise.all(
                     contracts.map(async (contract: LeanContract) => {
                         const projects = await Project.find({
@@ -182,6 +193,10 @@ export async function GET(request: NextRequest): Promise<NextResponse<DashboardR
                 return {
                     id: client._id.toString(),
                     name: client.name,
+                    completeName: client.completeName,
+                    identificationId: client.identificationId,
+                    email: client.email,
+                    address: client.address,
                     type: 'client' as const,
                     archived: isClientArchived(client),
                     health: Math.min(100, Math.max(0, Math.round(health))),
@@ -191,8 +206,53 @@ export async function GET(request: NextRequest): Promise<NextResponse<DashboardR
                     growth,
                     contracts: contractsWithData
                 };
-            })
-        );
+        };
+
+        let clientsWithData: DashboardClient[];
+        if (session.user.role === USER_ROLE.holding) {
+            const vendors = await User.find(
+                { clientId: { $in: clients.map((client) => client._id) } },
+                { _id: 1, clientId: 1 }
+            ).lean<Array<{ _id: Types.ObjectId; clientId: Types.ObjectId }>>();
+            const vendorEnterprise = new Map(
+                vendors.map((vendor) => [vendor._id.toString(), vendor.clientId.toString()])
+            );
+            const contracts = (await Contract.find({
+                vendorId: { $in: vendors.map((vendor) => vendor._id) }
+            }).lean()) as unknown as LeanContract[];
+            const relatedIds = contracts
+                .filter((contract) => contract.clientId)
+                .map((contract) => contract.clientId);
+            const relatedClients = (await Client.find({ _id: { $in: relatedIds } }).lean() as unknown as LeanClient[])
+                .filter((client) => includeArchived || !isClientArchived(client));
+
+            clientsWithData = await Promise.all(clients.map(async (enterprise) => {
+                const enterpriseId = enterprise._id.toString();
+                const enterpriseContracts = contracts.filter((contract) =>
+                    contract.vendorId && vendorEnterprise.get(contract.vendorId.toString()) === enterpriseId
+                );
+                const associated = relatedClients.filter((client) =>
+                    enterpriseContracts.some((contract) => contract.clientId?.toString() === client._id.toString())
+                );
+                const related = await Promise.all(associated.map(async (client) => ({
+                    ...await processClient(client, enterpriseContracts.filter(
+                        (contract) => contract.clientId?.toString() === client._id.toString()
+                    )),
+                    nodeId: `related-${enterpriseId}-${client._id.toString()}`,
+                    parentEnterpriseId: enterpriseId,
+                })));
+                return {
+                    ...await processClient(enterprise, []),
+                    enterpriseContractCount: enterpriseContracts.length,
+                    relatedClients: related,
+                };
+            }));
+        } else {
+            clientsWithData = await Promise.all(clients.map(async (client) => {
+                const contracts = await Contract.find({ clientId: client._id }).lean() as unknown as LeanContract[];
+                return processClient(client, contracts);
+            }));
+        }
 
         // Calcular datos de la compañía
         const totalHealth = clientsWithData.reduce((sum: number, c: ProcessedClient) => sum + c.health, 0);
@@ -210,8 +270,10 @@ export async function GET(request: NextRequest): Promise<NextResponse<DashboardR
                 health: avgHealth,
                 power: Math.min(100, Math.max(0, avgHealth + 5)),
                 efficiency: efficiency,
-                logo: '/clientes/yga-neon.png'
+                logo: centralLogo,
+                name: session.user.role === USER_ROLE.holding ? session.user.name : 'yGa'
             },
+            viewerRole: session.user.role,
             clients: clientsWithData
         };
 

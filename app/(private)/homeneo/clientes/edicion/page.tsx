@@ -32,6 +32,8 @@ function EdicionClienteContent() {
         handleSubmit,
     } = useForm<ClientFormType>();
     const [error, setError] = useState("");
+    const [isLoadingClient, setIsLoadingClient] = useState(Boolean(params.get("_id")));
+    const [clientLoadFailed, setClientLoadFailed] = useState(false);
     const imagePath = watch("imgLogo") ?? client.imgLogo;
     const imageSrc = getClientImageSrc(imagePath);
 
@@ -46,15 +48,13 @@ function EdicionClienteContent() {
     async function loadClient(id: string) {
         console.log("GETTING CLIENTE..", id, new Date());
         if (id == null) return;
-        const response = await fetch(`http://localhost:3000/api/clients/${id}`, {
+        const response = await fetch(`/api/clients/${encodeURIComponent(id)}`, {
             method: "GET",
             headers: {
                 "Content-Type": "application/json",
             }
         });
-        if (response.status == 201) {
-            console.log("No se pudo obtener a el trabajador");
-        }
+        if (!response.ok) throw new Error("No se pudieron cargar los datos del cliente.");
         const data = await response.json();
         console.log("DATA", data);
         Object.keys(data.client).map(key => {
@@ -95,13 +95,21 @@ function EdicionClienteContent() {
 
     useEffect(() => {
         const id = params.get("_id");
-        if (id) loadClient(id);
+        if (id) {
+            void loadClient(id)
+                .catch((loadError: unknown) => {
+                    setClientLoadFailed(true);
+                    setError(loadError instanceof Error ? loadError.message : "No se pudo cargar el cliente.");
+                })
+                .finally(() => setIsLoadingClient(false));
+        }
     }, [])
 
     return (<main className="w-full h-screen">
         <div className="py-14 w-full h-screen overflow-y-scroll">
             <div className="max-w-lg m-auto">
                 <form onSubmit={handleSubmit(onSubmit)} className="mt-6 flex flex-wrap space-y-6">
+                    {error && <p role="alert" className="w-full text-red-600">{error}</p>}
                     <div>
                         {!imageSrc ? <div className="block h-40 w-40 m-auto mb-6">
                             <div className="h-40 w-40 bg-slate-400 rounded-full text-white p-4 m-auto">
@@ -161,6 +169,7 @@ function EdicionClienteContent() {
                                 router.back()
                             }}>&lt;&lt; Volver</button>
                         <button className="flex w-full justify-center rounded-md bg-green-600 px-3 py-1.5 text-sm font-semibold leading-6 text-white shadow-sm hover:bg-green-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-600"
+                            disabled={isLoadingClient || clientLoadFailed}
                             type="submit">Guardar</button>
                     </div>
                 </form>

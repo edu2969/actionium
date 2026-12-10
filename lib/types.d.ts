@@ -200,7 +200,14 @@ export interface ClientPreferencesResponse {
 // Cliente en la respuesta
 export interface DashboardClient {
     id: string;
+    nodeId?: string;
+    parentEnterpriseId?: string;
+    relatedClients?: DashboardClient[];
     name: string;
+    completeName?: string;
+    identificationId?: string;
+    email?: string;
+    address?: string;
     type: 'client';
     archived: boolean;
     health: number;
@@ -209,11 +216,13 @@ export interface DashboardClient {
     revenue: number;
     growth: number;
     contracts: DashboardContract[];
+    enterpriseContractCount?: number;
 }
 
 // Compañía central en la respuesta
 export interface DashboardCentral {
     id: string;
+    name?: string;
     type: 'company' | 'contract' | 'central' | 'client';
     health: number;
     power: number;
@@ -224,6 +233,7 @@ export interface DashboardCentral {
 // Respuesta completa del dashboard
 export interface DashboardResponse {
     central: DashboardCentral;
+    viewerRole?: number;
     clients: DashboardClient[];
 }
 
@@ -245,6 +255,7 @@ export interface LeanClient {
 export interface LeanContract {
     _id: Types.ObjectId;
     clientId: Types.ObjectId;
+    vendorId?: Types.ObjectId;
     title: string;
     identifier: number;
     status: number;

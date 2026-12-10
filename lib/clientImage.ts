@@ -23,3 +23,10 @@ export function getClientImageSrc(
 
     return `/${publicPath}`;
 }
+
+export function getAvatarImageSrc(imagePath: string | null | undefined): string {
+    const trimmedPath = imagePath?.trim() ?? "";
+    return /^https?:\/\//i.test(trimmedPath)
+        ? trimmedPath
+        : getClientImageSrc(trimmedPath);
+}

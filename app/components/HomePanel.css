@@ -359,7 +359,7 @@
     flex-direction: column;
     height: auto;
     overflow: hidden;
-    padding: 0 3rem 0 3.5rem;
+    padding: 0 1.5rem 0 3.5rem;
 }
 
 .control-panel-content.is-task-editor > .control-panel-secondary-button {
@@ -432,7 +432,7 @@
 
 .control-panel-task-save {
     min-height: 2.3rem;
-    padding: 0.35rem 0.6rem;
+    padding-bottom: 0.35rem;    
     border: 0;
     background: transparent;
     color: #00d4ff;
@@ -510,6 +510,16 @@
     text-shadow: 0 0 12px rgba(0, 212, 255, 0.3);
 }
 
+.control-panel-client-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.control-panel-client-heading .control-panel-title {
+    min-width: 0;
+}
+
 .control-panel-client-logo {
     width: 3.5rem;
     height: 3.5rem;
@@ -517,6 +527,73 @@
     border: 1px solid rgba(0, 212, 255, 0.65);
     border-radius: 50%;
     object-fit: cover;
+}
+
+.control-panel-enterprise-logo {
+    width: 3rem;
+    height: 3rem;
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+.control-panel-enterprise-contracts {
+    position: relative;
+}
+
+.control-panel-enterprise-contract-count {
+    position: absolute;
+    top: -0.4rem;
+    right: -0.4rem;
+    display: grid;
+    min-width: 1.05rem;
+    height: 1.05rem;
+    padding: 0 0.15rem;
+    place-items: center;
+    border-radius: 999px;
+    background: #00d4ff;
+    color: #10202e;
+    font-size: 0.65rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.control-panel-enterprise-toggle svg {
+    transition: transform 250ms ease;
+}
+
+.control-panel-enterprise-toggle.is-expanded svg {
+    transform: rotate(180deg);
+}
+
+.control-panel-enterprise-info {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 300ms ease;
+}
+
+.control-panel-enterprise-info.is-expanded {
+    grid-template-rows: 1fr;
+}
+
+.control-panel-enterprise-info-inner {
+    min-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    transform: translateY(-0.4rem);
+    transition: opacity 250ms ease, transform 300ms ease;
+}
+
+.control-panel-enterprise-info.is-expanded .control-panel-enterprise-info-inner {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .control-panel-enterprise-info,
+    .control-panel-enterprise-info-inner,
+    .control-panel-enterprise-toggle svg {
+        transition: none;
+    }
 }
 
 .control-panel-metrics {
@@ -587,8 +664,16 @@
 .control-panel-contract-add {
     min-height: 2rem;
     flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
     padding: 0.4rem 0.55rem;
     font-size: 0.62rem;
+}
+
+.control-panel-enterprise-contracts-title {
+    min-width: 0;
+    flex: 1;
 }
 
 .control-panel-archived-toggle,
@@ -1283,6 +1368,43 @@
     margin-bottom: 1.25rem;
 }
 
+.control-panel-contracts-modal .control-panel-modal-content {
+    overflow: hidden;
+    padding-bottom: 6rem;
+}
+
+.control-panel-contracts-modal .control-panel-modal-heading {
+    flex-shrink: 0;
+}
+
+.control-panel-contracts-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 0.75rem 0.5rem 0;
+    scrollbar-color: rgba(0, 212, 255, 0.55) rgba(0, 10, 25, 0.6);
+    scrollbar-width: thin;
+}
+
+.control-panel-contracts-scroll::-webkit-scrollbar {
+    width: 6px;
+}
+
+.control-panel-contracts-scroll::-webkit-scrollbar-track {
+    background: rgba(0, 10, 25, 0.6);
+    border-radius: 3px;
+}
+
+.control-panel-contracts-scroll::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: rgba(0, 212, 255, 0.55);
+}
+
+.control-panel-contracts-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(0, 212, 255, 0.8);
+}
+
 .control-panel-close-button {
     display: grid;
     width: 2.25rem;
@@ -1472,6 +1594,144 @@
     grid-column: 1 / -1;
 }
 
+.control-panel-client-picker {
+    display: grid;
+    gap: 0.6rem;
+}
+
+.control-panel-client-mode {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: #c1d2df;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.control-panel-client-mode legend {
+    margin-bottom: 0.4rem;
+}
+
+.control-panel-client-mode label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.control-panel-client-mode input {
+    accent-color: #00d4ff;
+}
+
+.control-panel-autocomplete {
+    position: relative;
+}
+
+.control-panel-autocomplete-selected {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.7rem;
+    min-height: 2.55rem;
+    padding: 0.35rem 0.7rem;
+    border: 1px solid rgba(0, 212, 255, 0.38);
+    background: rgba(0, 8, 22, 0.86);
+    color: #f4fbff;
+    font-size: 0.82rem;
+}
+
+.control-panel-autocomplete-list {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    z-index: 5;
+    max-height: 14rem;
+    margin: 0.2rem 0 0;
+    padding: 0;
+    overflow-y: auto;
+    border: 1px solid rgba(0, 212, 255, 0.38);
+    background: #081528;
+    list-style: none;
+}
+
+.control-panel-autocomplete-list button {
+    display: flex;
+    width: 100%;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.55rem 0.7rem;
+    border: 0;
+    background: transparent;
+    color: #f4fbff;
+    font: inherit;
+    font-size: 0.8rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.control-panel-autocomplete-list button:hover,
+.control-panel-autocomplete-list button:focus-visible {
+    background: rgba(0, 212, 255, 0.16);
+    outline: none;
+}
+
+.control-panel-autocomplete-list small {
+    color: #9fb4c4;
+}
+
+.control-panel-autocomplete-status {
+    padding: 0.55rem 0.7rem;
+    color: #9fb4c4;
+    font-size: 0.78rem;
+    font-weight: 400;
+}
+
+.control-panel-new-client {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    min-width: 0;
+    gap: 0.9rem 1.1rem;
+    margin: 0;
+    padding: 0.9rem;
+    border: 1px solid rgba(0, 212, 255, 0.28);
+}
+
+.control-panel-new-client legend {
+    padding: 0 0.4rem;
+    color: #00e5ff;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.control-panel-logo-field {
+    gap: 0.5rem;
+}
+
+.control-panel-logo-row {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+}
+
+.control-panel-logo-preview {
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+@media (max-width: 640px) {
+    .control-panel-new-client {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 .control-panel-field input,
 .control-panel-field select,
 .control-panel-field textarea {
@@ -1574,6 +1834,14 @@
 
     .control-panel-modal-content {
         padding: 3.75rem 2.5rem 3rem;
+    }
+
+    .control-panel-contracts-modal .control-panel-modal-content {
+        padding-bottom: 5.5rem;
+    }
+
+    .control-panel-contracts-modal .control-panel-contract-heading {
+        flex-wrap: wrap;
     }
 
     .control-panel-form {

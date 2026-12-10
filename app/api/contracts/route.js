@@ -1,6 +1,10 @@
 import { connectMongoDB } from "@/lib/mongodb";
 import Contract from "@/models/contract";
 import Client from "@/models/client";
+import User from "@/models/user";
+import Holding from "@/models/holdings";
+import { auth } from "@/app/utils/auth";
+import { USER_ROLE } from "@/app/utils/constants";
 import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { calculateContractProfitability } from "@/lib/contractProfitability";
@@ -40,9 +44,32 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
-    await connectMongoDB();
+    const session = await auth();
+    if (!session?.user?.id) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const body = await req.json();
-    console.log("Create Contract...", body);    
+    await connectMongoDB();
+    if (session.user.role === USER_ROLE.holding) {
+        if (
+            !mongoose.isValidObjectId(body.vendorId) ||
+            (body.enterpriseId && !mongoose.isValidObjectId(body.enterpriseId))
+        ) {
+            return NextResponse.json({ error: "Empresa o vendedor inválido." }, { status: 403 });
+        }
+        const vendor = await User.findById(body.vendorId, { clientId: 1 }).lean();
+        const enterpriseId = vendor?.clientId?.toString();
+        if (
+            !enterpriseId ||
+            (body.enterpriseId && body.enterpriseId !== enterpriseId) ||
+            !await Holding.exists({ userId: session.user.id, enterpriseIds: enterpriseId })
+        ) {
+            return NextResponse.json({ error: "El vendedor no pertenece a una empresa del holding." }, { status: 403 });
+        }
+    } else if (body.enterpriseId) {
+        return NextResponse.json({ error: "Empresa inválida." }, { status: 403 });
+    }
+    delete body.enterpriseId;
     const contract = new Contract(body);    
     const contractCount = await Contract.countDocuments();
     contract.identifier = contractCount + 1;

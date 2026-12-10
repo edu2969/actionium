@@ -18,6 +18,7 @@ export async function GET() {
         email: u.email,
         role: u.role,
         avatarImg: u.avatarImg,
+        clientId: u.clientId?.toString() ?? null,
         clientImg: client?.imgLogo ?? '',
       };
     }));

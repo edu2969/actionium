@@ -1,5 +1,6 @@
 export const USER_ROLE = {
     neo: 1,
+    holding: 2,
     manager: 10,
     client: 20,
 }

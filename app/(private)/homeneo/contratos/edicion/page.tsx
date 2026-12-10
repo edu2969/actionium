@@ -3,8 +3,9 @@
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSession } from "next-auth/react";
 import { useForm, type SubmitHandler } from "react-hook-form";
-import type { ClientItemListType, UserFormType } from "@/lib/types";
+import type { ClientItemListType } from "@/lib/types";
 import "./ContractEditor.css";
 
 interface ContractEditorForm {
@@ -27,6 +28,13 @@ interface ContractRecord {
     termsOfPayment?: string;
 }
 
+interface ContractVendor {
+    id: string;
+    name: string;
+    role?: number | null;
+    clientId: string | null;
+}
+
 const INITIAL_FORM: ContractEditorForm = {
     title: "",
     clientId: "",
@@ -47,15 +55,19 @@ const CONTRACT_STATUSES = [
 
 function EdicionContratoContent() {
     const [clients, setClients] = useState<ClientItemListType[]>([]);
-    const [vendors, setVendors] = useState<UserFormType[]>([]);
+    const [vendors, setVendors] = useState<ContractVendor[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const params = useSearchParams();
     const router = useRouter();
     const queryClient = useQueryClient();
+    const { data: session, status: sessionStatus } = useSession();
+    const sessionUserId = session?.user?.id;
+    const sessionRole = session?.user?.role;
     const contractId = params.get("_id");
     const selectedClientId = params.get("clientId") ?? "";
+    const enterpriseId = params.get("enterpriseId") ?? "";
 
     const {
         register,
@@ -68,6 +80,7 @@ function EdicionContratoContent() {
 
     useEffect(() => {
         let isCurrent = true;
+        if (sessionStatus === "loading") return;
 
         async function loadFormData() {
             setIsLoading(true);
@@ -88,13 +101,17 @@ function EdicionContratoContent() {
                         clients: ClientItemListType[];
                     }>,
                     usersResponse.json() as Promise<{
-                        users: UserFormType[];
+                        users: ContractVendor[];
                     }>,
                 ]);
 
                 if (!isCurrent) return;
                 setClients(clientsData.clients);
-                setVendors(usersData.users);
+                const isEligible = (vendor: ContractVendor, currentVendorId = "") =>
+                    !enterpriseId ||
+                    vendor.id === currentVendorId ||
+                    (vendor.clientId === enterpriseId && vendor.role === sessionRole);
+                setVendors(usersData.users.filter((vendor) => isEligible(vendor)));
 
                 if (contractId) {
                     const contractResponse = await fetch(
@@ -112,6 +129,9 @@ function EdicionContratoContent() {
                     }
 
                     if (!isCurrent) return;
+                    setVendors(usersData.users.filter((vendor) =>
+                        isEligible(vendor, contractData.contract?.vendorId ?? "")
+                    ));
                     reset({
                         title: contractData.contract.title ?? "",
                         clientId: contractData.contract.clientId
@@ -132,6 +152,9 @@ function EdicionContratoContent() {
                     reset({
                         ...INITIAL_FORM,
                         clientId: selectedClientId,
+                        vendorId: usersData.users.some(
+                            (vendor) => vendor.id === sessionUserId && isEligible(vendor)
+                        ) ? sessionUserId ?? "" : "",
                     });
                 }
             } catch (loadError) {
@@ -151,7 +174,7 @@ function EdicionContratoContent() {
         return () => {
             isCurrent = false;
         };
-    }, [contractId, reset, selectedClientId]);
+    }, [contractId, enterpriseId, reset, selectedClientId, sessionRole, sessionStatus, sessionUserId]);
 
     const onSubmit: SubmitHandler<ContractEditorForm> = async (formData) => {
         setIsSaving(true);
@@ -174,6 +197,7 @@ function EdicionContratoContent() {
                         title: formData.title.trim(),
                         clientId: formData.clientId,
                         vendorId: formData.vendorId || null,
+                        ...(enterpriseId ? { enterpriseId } : {}),
                         status: Number(formData.status),
                         currency: formData.currency,
                         netAmount,
@@ -266,14 +290,20 @@ function EdicionContratoContent() {
 
                         <label className="contract-editor-field">
                             <span>Vendedor</span>
-                            <select {...register("vendorId")}>
-                                <option value="">Sin vendedor asignado</option>
+                            <select {...register("vendorId", {
+                                required: enterpriseId ? "Selecciona un vendedor de la empresa." : false,
+                            })}>
+                                <option value="">{enterpriseId ? "Selecciona un vendedor" : "Sin vendedor asignado"}</option>
                                 {vendors.map((vendor) => (
                                     <option key={vendor.id} value={vendor.id}>
                                         {vendor.name}
                                     </option>
                                 ))}
                             </select>
+                            {errors.vendorId && <small>{errors.vendorId.message}</small>}
+                            {enterpriseId && vendors.length === 0 && (
+                                <small>No hay vendedores asociados a esta empresa.</small>
+                            )}
                         </label>
 
                         <label className="contract-editor-field contract-editor-field-wide">

@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { FiBell, FiEye } from "react-icons/fi";
+import { FiBell, FiChevronDown, FiEye, FiFileText } from "react-icons/fi";
 import { RiPencilLine } from "react-icons/ri";
 import type {
     ClientPreferencesResponse,
@@ -12,6 +12,9 @@ import type {
     DashboardResponse,
 } from "@/lib/types";
 import { getClientImageSrc } from "@/lib/clientImage";
+import { USER_ROLE } from "@/app/utils/constants";
+import ClientFields, { EMPTY_CLIENT_VALUES, type ClientFormValues } from "./ClientFields";
+import EnterpriseContractsDialog from "./EnterpriseContractsDialog";
 import ProjectWorkflowPanel, {
     type WorkflowSprint,
     type WorkflowTask,
@@ -34,15 +37,7 @@ interface ControlPanelProps {
     selectContract: (contractId: string, clientId: string) => void;
 }
 
-interface NewClientForm {
-    name: string;
-    completeName: string;
-    identificationId: string;
-    identificationType: string;
-    email: string;
-    address: string;
-    imgLogo: string;
-}
+type NewClientForm = ClientFormValues;
 
 interface ContractProject {
     id: string;
@@ -99,15 +94,7 @@ interface TaskForm {
     todos: ContractTodo[];
 }
 
-const INITIAL_CLIENT_FORM: NewClientForm = {
-    name: "",
-    completeName: "",
-    identificationId: "",
-    identificationType: "RUT",
-    email: "",
-    address: "",
-    imgLogo: "",
-};
+const INITIAL_CLIENT_FORM: NewClientForm = EMPTY_CLIENT_VALUES;
 
 const INITIAL_PROJECT_FORM: ProjectEditForm = {
     title: "",
@@ -254,6 +241,15 @@ export default function ControlPanel({
     const [clientPendingGraphRefresh, setClientPendingGraphRefresh] =
         useState<string | null>(null);
     const [form, setForm] = useState<NewClientForm>(INITIAL_CLIENT_FORM);
+    const [editingClientId, setEditingClientId] = useState<string | null>(null);
+    const [editForm, setEditForm] = useState<NewClientForm>(INITIAL_CLIENT_FORM);
+    const [isLoadingEdit, setIsLoadingEdit] = useState(false);
+    const [editLoaded, setEditLoaded] = useState(false);
+    const [editSaved, setEditSaved] = useState(false);
+    const [managedEnterprise, setManagedEnterprise] = useState<{ id: string; name: string } | null>(null);
+    const [collapsedEnterpriseId, setCollapsedEnterpriseId] = useState<string | null>(null);
+    const editRequestRef = useRef<AbortController | null>(null);
+    const clientForm = editingClientId ? editForm : form;
     const [archiveConfirmationClientId, setArchiveConfirmationClientId] =
         useState<string | null>(null);
     const [archiveConfirmationChecked, setArchiveConfirmationChecked] =
@@ -279,12 +275,30 @@ export default function ControlPanel({
     const [isSavingProject, setIsSavingProject] = useState(false);
     const [isSavingTask, setIsSavingTask] = useState(false);
 
-    const selectedClient = companyData.clients.find(
-        (client) => client.id === selectedClientId
+    const allClients = companyData.clients.flatMap((client) => [
+        client,
+        ...(client.relatedClients ?? []),
+    ]);
+    const selectedClient = allClients.find(
+        (client) => (client.nodeId ?? client.id) === selectedClientId
     );
     const selectedContract = selectedClient?.contracts.find(
         (contract) => contract.id === selectedContractId
     );
+    const centralNotifications = companyData.viewerRole === USER_ROLE.holding
+        ? allClients.flatMap((client) =>
+              client.contracts.flatMap((contract) =>
+                  contract.notifications.map((notification) => ({
+                      ...notification,
+                      clientId: client.nodeId ?? client.id,
+                      enterpriseId: client.parentEnterpriseId,
+                      clientName: client.name,
+                      contractId: contract.id,
+                      contractName: contract.name,
+                  }))
+              )
+          )
+        : [];
     const {
         data: latestActiveProjectData,
         isLoading: isLatestProjectLoading,
@@ -756,12 +770,16 @@ export default function ControlPanel({
         }
     };
 
+    useEffect(() => () => editRequestRef.current?.abort(), []);
+
     useEffect(() => {
         if (!isCreateDialogOpen) return;
 
         const closeOnEscape = (event: KeyboardEvent) => {
             if (event.key === "Escape" && !isSaving) {
+                editRequestRef.current?.abort();
                 setIsCreateDialogOpen(false);
+                setEditingClientId(null);
                 setFormError(null);
             }
         };
@@ -771,6 +789,8 @@ export default function ControlPanel({
     }, [isCreateDialogOpen, isSaving]);
 
     const openCreateDialog = () => {
+        editRequestRef.current?.abort();
+        setEditingClientId(null);
         if (!clientPendingGraphRefresh) {
             setForm(INITIAL_CLIENT_FORM);
         }
@@ -784,12 +804,97 @@ export default function ControlPanel({
 
     const closeCreateDialog = () => {
         if (isSaving) return;
+        editRequestRef.current?.abort();
         setIsCreateDialogOpen(false);
+        setEditingClientId(null);
         setFormError(null);
     };
 
+    const openEditDialog = async (clientId: string) => {
+        editRequestRef.current?.abort();
+        const controller = new AbortController();
+        editRequestRef.current = controller;
+        setEditingClientId(clientId);
+        setEditForm(INITIAL_CLIENT_FORM);
+        setEditLoaded(false);
+        setEditSaved(false);
+        setIsLoadingEdit(true);
+        setFormError(null);
+        setIsCreateDialogOpen(true);
+        try {
+            const response = await fetch(`/api/clients/${encodeURIComponent(clientId)}`, {
+                signal: controller.signal,
+            });
+            if (!response.ok) throw new Error("No se pudieron cargar los datos del cliente.");
+            const result = (await response.json()) as { client?: Partial<NewClientForm> };
+            if (!result.client || typeof result.client.name !== "string") {
+                throw new Error("La respuesta no contiene los datos del cliente.");
+            }
+            if (controller.signal.aborted) return;
+            setEditForm({
+                name: result.client.name,
+                completeName: result.client.completeName ?? "",
+                identificationId: result.client.identificationId ?? "",
+                identificationType: result.client.identificationType ?? "",
+                email: result.client.email ?? "",
+                address: result.client.address ?? "",
+                imgLogo: result.client.imgLogo ?? "",
+            });
+            setEditLoaded(true);
+        } catch (error) {
+            if (!controller.signal.aborted) {
+                setFormError(error instanceof Error ? error.message : "No se pudo cargar el cliente.");
+            }
+        } finally {
+            if (!controller.signal.aborted) setIsLoadingEdit(false);
+        }
+    };
+
     const updateFormField = (field: keyof NewClientForm, value: string) => {
-        setForm((current) => ({ ...current, [field]: value }));
+        const setCurrentForm = editingClientId ? setEditForm : setForm;
+        setCurrentForm((current) => ({ ...current, [field]: value }));
+    };
+
+    const handleEditClient = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (!editingClientId || !editLoaded) {
+            setFormError("No se han cargado los datos del cliente.");
+            return;
+        }
+        if (!editSaved && !editForm.name.trim()) {
+            setFormError("El nombre del cliente es obligatorio.");
+            return;
+        }
+
+        setIsSaving(true);
+        setFormError(null);
+        let saved = editSaved;
+        try {
+            if (!editSaved) {
+                const response = await fetch(`/api/clients/${encodeURIComponent(editingClientId)}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ...editForm, name: editForm.name.trim() }),
+                });
+                if (!response.ok) throw new Error("No se pudo guardar el cliente.");
+                saved = true;
+                setEditSaved(true);
+            }
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ["panel-data"] }, { throwOnError: true }),
+                queryClient.invalidateQueries({ queryKey: ["client-preferences"] }, { throwOnError: true }),
+            ]);
+            setIsCreateDialogOpen(false);
+            setEditingClientId(null);
+        } catch (error) {
+            setFormError(
+                saved
+                    ? "Los datos se guardaron, pero el panel no se pudo actualizar. Reintenta la actualización."
+                    : error instanceof Error ? error.message : "Ocurrió un error al guardar el cliente."
+            );
+        } finally {
+            setIsSaving(false);
+        }
     };
 
     const handleCreateClient = async (event: FormEvent<HTMLFormElement>) => {
@@ -941,10 +1046,61 @@ export default function ControlPanel({
         }
     };
 
+    const renderClientHeading = (client: DashboardClient, isEnterprise = false) => (
+        <div className="control-panel-client-heading">
+            {isEnterprise && getClientImageSrc(client.logo) && (
+                <img
+                    className="control-panel-client-logo control-panel-enterprise-logo"
+                    src={getClientImageSrc(client.logo)}
+                    alt={`Logo de ${client.name}`}
+                />
+            )}
+            <h2 className="control-panel-title">{client.name}</h2>
+            <button
+                aria-label={`Editar cliente ${client.name}`}
+                className="project-summary-edit"
+                onClick={() => void openEditDialog(client.id)}
+                title="Editar cliente"
+                type="button"
+            >
+                <RiPencilLine aria-hidden="true" />
+            </button>
+            {isEnterprise && (
+                <button
+                    aria-label={`Administrar contratos de ${client.name}${client.enterpriseContractCount !== undefined ? `: ${client.enterpriseContractCount} contratos` : ""}`}
+                    className="project-summary-edit control-panel-enterprise-contracts"
+                    onClick={() => setManagedEnterprise({ id: client.id, name: client.name })}
+                    title="Administrar contratos"
+                    type="button"
+                >
+                    <FiFileText aria-hidden="true" />
+                    {client.enterpriseContractCount !== undefined && (
+                        <span className="control-panel-enterprise-contract-count" aria-hidden="true">
+                            {client.enterpriseContractCount > 9 ? "9+" : client.enterpriseContractCount}
+                        </span>
+                    )}
+                </button>
+            )}
+            {isEnterprise && (
+                <button
+                    aria-label={collapsedEnterpriseId === client.id ? "Expandir datos de la empresa" : "Contraer datos de la empresa"}
+                    aria-expanded={collapsedEnterpriseId !== client.id}
+                    aria-controls="enterprise-info"
+                    className={`project-summary-edit control-panel-enterprise-toggle${collapsedEnterpriseId !== client.id ? " is-expanded" : ""}`}
+                    onClick={() => setCollapsedEnterpriseId((current) => current === client.id ? null : client.id)}
+                    title={collapsedEnterpriseId === client.id ? "Expandir datos" : "Contraer datos"}
+                    type="button"
+                >
+                    <FiChevronDown aria-hidden="true" />
+                </button>
+            )}
+        </div>
+    );
+
     const renderClientDetails = (client: DashboardClient) => (
         <>
             <p className="control-panel-kicker">Cliente</p>
-            <h2 className="control-panel-title">{client.name}</h2>
+            {renderClientHeading(client)}
             {client.archived && (
                 <p className="control-panel-archived-status">
                     Cliente archivado
@@ -991,7 +1147,11 @@ export default function ControlPanel({
                         type="button"
                         onClick={() =>
                             router.push(
-                                `/homeneo/contratos/edicion?clientId=${encodeURIComponent(client.id)}`
+                                `/homeneo/contratos/edicion?clientId=${encodeURIComponent(client.id)}${
+                                    client.parentEnterpriseId
+                                        ? `&enterpriseId=${encodeURIComponent(client.parentEnterpriseId)}`
+                                        : ""
+                                }`
                             )
                         }
                     >
@@ -1006,7 +1166,7 @@ export default function ControlPanel({
                                 key={contract.id}
                                 type="button"
                                 onClick={() =>
-                                    selectContract(contract.id, client.id)
+                                    selectContract(contract.id, client.nodeId ?? client.id)
                                 }
                             >
                                 <span>{contract.name}</span>
@@ -1094,6 +1254,55 @@ export default function ControlPanel({
         </>
     );
 
+    const renderNotifications = (notifications: typeof centralNotifications) => (
+        <section className="control-panel-section">
+            <h3>Notificaciones actuales</h3>
+            {notifications.length > 0 ? (
+                <div className="control-panel-list">
+                    {notifications.map((notification, index) => (
+                        <button
+                            className="control-panel-list-item"
+                            key={`${notification.clientId}-${notification.contractId}-${notification.type}-${index}`}
+                            onClick={() => selectContract(notification.contractId, notification.clientId)}
+                            type="button"
+                        >
+                            <span>{notification.message}</span>
+                            <span>{notification.clientName} · {notification.contractName}</span>
+                        </button>
+                    ))}
+                </div>
+            ) : (
+                <p>Sin notificaciones activas.</p>
+            )}
+        </section>
+    );
+
+    const renderEnterpriseDetails = (enterprise: DashboardClient) => (
+        <>
+            <p className="control-panel-kicker">Empresa</p>
+            {renderClientHeading(enterprise, true)}
+            <div
+                id="enterprise-info"
+                className={`control-panel-enterprise-info${collapsedEnterpriseId !== enterprise.id ? " is-expanded" : ""}`}
+                aria-hidden={collapsedEnterpriseId === enterprise.id}
+                inert={collapsedEnterpriseId === enterprise.id}
+            >
+                <div className="control-panel-enterprise-info-inner">
+                    <section className="control-panel-section">
+                        <h3>Datos de la empresa</h3>
+                        {enterprise.completeName && <p>Razón social: {enterprise.completeName}</p>}
+                        {enterprise.identificationId && <p>Identificación: {enterprise.identificationId}</p>}
+                        {enterprise.email && <p>Correo: {enterprise.email}</p>}
+                        {enterprise.address && <p>Dirección: {enterprise.address}</p>}
+                    </section>
+                </div>
+            </div>
+            {renderNotifications(centralNotifications.filter(
+                (notification) => notification.enterpriseId === enterprise.id
+            ))}
+        </>
+    );
+
     return (
         <>
             <aside
@@ -1108,7 +1317,7 @@ export default function ControlPanel({
                     disabled={isSaving || isWorkflowSaving}
                     onClick={() => {
                         if (isSaving || isWorkflowSaving) return;
-                        setIsCreateDialogOpen(false);
+                        closeCreateDialog();
                         onClose();
                     }}
                     type="button"
@@ -2165,6 +2374,8 @@ export default function ControlPanel({
                                 </div>
                             </fieldset>
                         </>
+                    ) : selectedClient && companyData.viewerRole === USER_ROLE.holding && !selectedClient.parentEnterpriseId ? (
+                        renderEnterpriseDetails(selectedClient)
                     ) : selectedClient ? (
                         renderClientDetails(selectedClient)
                     ) : (
@@ -2197,6 +2408,8 @@ export default function ControlPanel({
                                 Selecciona un cliente del grafo para consultar
                                 sus indicadores y contratos.
                             </p>
+                            {companyData.viewerRole === USER_ROLE.holding &&
+                                renderNotifications(centralNotifications)}
                             <label className="control-panel-archived-toggle">
                                 <span>Mostrar clientes archivados</span>
                                 <input
@@ -2216,12 +2429,22 @@ export default function ControlPanel({
                                 type="button"
                                 onClick={openCreateDialog}
                             >
-                                Agregar relación cliente
+                                {companyData.viewerRole === USER_ROLE.holding
+                                    ? "Agregar cliente"
+                                    : "Agregar relación cliente"}
                             </button>
                         </>
                     )}
                 </div>
             </aside>
+
+            {managedEnterprise && (
+                <EnterpriseContractsDialog
+                    enterpriseId={managedEnterprise.id}
+                    enterpriseName={managedEnterprise.name}
+                    onClose={() => setManagedEnterprise(null)}
+                />
+            )}
 
             {isCreateDialogOpen && (
                 <div
@@ -2242,13 +2465,13 @@ export default function ControlPanel({
                             <div className="control-panel-modal-heading">
                                 <div>
                                     <p className="control-panel-kicker">
-                                        Nueva relación
+                                        {editingClientId ? "Cliente" : "Nueva relación"}
                                     </p>
                                     <h2
                                         className="control-panel-title"
                                         id="new-client-title"
                                     >
-                                        Agregar cliente
+                                        {editingClientId ? "Edición de datos" : "Agregar cliente"}
                                     </h2>
                                 </div>
                                 <button
@@ -2261,115 +2484,32 @@ export default function ControlPanel({
                                     ×
                                 </button>
                             </div>
-                            <form
-                                className="control-panel-form"
-                                onSubmit={handleCreateClient}
-                            >
-                                <label className="control-panel-field">
-                                    <span>Nombre *</span>
-                                    <input
-                                        autoComplete="organization"
-                                        onChange={(event) =>
-                                            updateFormField(
-                                                "name",
-                                                event.target.value
-                                            )
-                                        }
-                                        required
-                                        value={form.name}
-                                    />
-                                </label>
-                                <label className="control-panel-field">
-                                    <span>Razón social</span>
-                                    <input
-                                        autoComplete="organization"
-                                        onChange={(event) =>
-                                            updateFormField(
-                                                "completeName",
-                                                event.target.value
-                                            )
-                                        }
-                                        value={form.completeName}
-                                    />
-                                </label>
-                                <label className="control-panel-field">
-                                    <span>Tipo de identificación</span>
-                                    <select
-                                        onChange={(event) =>
-                                            updateFormField(
-                                                "identificationType",
-                                                event.target.value
-                                            )
-                                        }
-                                        value={form.identificationType}
+                            {editingClientId && isLoadingEdit && (
+                                <p className="control-panel-copy" role="status">
+                                    Cargando datos del cliente...
+                                </p>
+                            )}
+                            {editingClientId && !isLoadingEdit && !editLoaded && formError && (
+                                <>
+                                    <p className="control-panel-form-error" role="alert">{formError}</p>
+                                    <button
+                                        className="control-panel-secondary-button"
+                                        onClick={() => void openEditDialog(editingClientId)}
+                                        type="button"
                                     >
-                                        <option value="RUT">RUT</option>
-                                        <option value="DNI">DNI</option>
-                                        <option value="Pasaporte">
-                                            Pasaporte
-                                        </option>
-                                        <option value="Otro">Otro</option>
-                                    </select>
-                                </label>
-                                <label className="control-panel-field">
-                                    <span>Número de identificación</span>
-                                    <input
-                                        onChange={(event) =>
-                                            updateFormField(
-                                                "identificationId",
-                                                event.target.value
-                                            )
-                                        }
-                                        value={form.identificationId}
-                                    />
-                                </label>
-                                <label className="control-panel-field">
-                                    <span>Correo electrónico</span>
-                                    <input
-                                        autoComplete="email"
-                                        onChange={(event) =>
-                                            updateFormField(
-                                                "email",
-                                                event.target.value
-                                            )
-                                        }
-                                        type="email"
-                                        value={form.email}
-                                    />
-                                </label>
-                                <label className="control-panel-field">
-                                    <span>Dirección</span>
-                                    <input
-                                        autoComplete="street-address"
-                                        onChange={(event) =>
-                                            updateFormField(
-                                                "address",
-                                                event.target.value
-                                            )
-                                        }
-                                        value={form.address}
-                                    />
-                                </label>
-                                <label className="control-panel-field control-panel-field-wide">
-                                    <span>Imagen del cliente (ruta local)</span>
-                                    <input
-                                        onChange={(event) =>
-                                            updateFormField(
-                                                "imgLogo",
-                                                event.target.value
-                                            )
-                                        }
-                                        placeholder="./profiles/ms.png"
-                                        type="text"
-                                        value={form.imgLogo}
-                                    />
-                                    <span className="control-panel-field-hint">
-                                        Indica una imagen guardada dentro de
-                                        public, por ejemplo
-                                        {" "}
-                                        ./profiles/ms.png
-                                    </span>
-                                </label>
+                                        Reintentar
+                                    </button>
+                                </>
+                            )}
+                            {(!editingClientId || editLoaded) && <form
+                                className="control-panel-form"
+                                onSubmit={editingClientId ? handleEditClient : handleCreateClient}
+                            >
+                                <ClientFields
+                                    disabled={isSaving || Boolean(editingClientId && editSaved)}
+                                    onChange={updateFormField}
+                                    values={clientForm}
+                                />
                                 {formError && (
                                     <p
                                         className="control-panel-form-error"
@@ -2394,12 +2534,16 @@ export default function ControlPanel({
                                     >
                                         {isSaving
                                             ? "Guardando..."
+                                            : editingClientId && editSaved
+                                              ? "Reintentar actualización"
+                                            : editingClientId
+                                              ? "Guardar cambios"
                                             : clientPendingGraphRefresh
                                               ? "Reintentar actualización"
                                             : "Guardar cliente"}
                                     </button>
                                 </div>
-                            </form>
+                            </form>}
                         </div>
                     </section>
                 </div>
