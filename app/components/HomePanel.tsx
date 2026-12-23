@@ -30,6 +30,10 @@ interface GraphNode extends DashboardCentral, d3.SimulationNodeDatum {
     alerts?: string[];
     archived?: boolean;
     notifications?: Array<{ type: string; message: string }>;
+    contractType?: DashboardContract["contractType"];
+    orderDocumentType?: DashboardContract["orderDocumentType"];
+    purchaseOrderUrl?: string | null;
+    dispatchGuideUrl?: string | null;
     profitability?: number | null;
     status?: string;
     name?: string;
@@ -405,6 +409,10 @@ export default function HomePanel() {
                     status: contract.status,
                     profitability: contract.profitability,
                     notifications: contract.notifications,
+                    contractType: contract.contractType,
+                    orderDocumentType: contract.orderDocumentType,
+                    purchaseOrderUrl: contract.purchaseOrderUrl,
+                    dispatchGuideUrl: contract.dispatchGuideUrl,
                     type: "contract",
                     parentId: activeClientData.nodeId ?? activeClientData.id,
                     health: contract.profitability ?? 50,
@@ -956,8 +964,8 @@ export default function HomePanel() {
             .append("circle")
             .attr("r", 6)
             .attr("fill", "#ff4444")
-            .attr("cx", 20)
-            .attr("cy", -20)
+            .attr("cx", 0)
+            .attr("cy", -45)
             .style("pointer-events", "none");
 
         nodeEnter
@@ -966,12 +974,37 @@ export default function HomePanel() {
             .text((d) => d.notifications?.length ?? 0)
             .attr("text-anchor", "middle")
             .attr("dy", "3")
-            .attr("x", 20)
-            .attr("y", -20)
+            .attr("x", 0)
+            .attr("y", -45)
             .attr("fill", "white")
             .attr("font-size", "8px")
             .attr("font-weight", "bold")
             .style("pointer-events", "none");
+
+        node.selectAll(".contract-document-alert").remove();
+        node.filter((d) => d.type === "contract" && (d.contractType === "ARRIENDO" || d.contractType === "VENTA"))
+            .each(function (d) {
+                const group = d3.select(this);
+                if (!d.purchaseOrderUrl) {
+                    const alert = group.append("g").attr("class", "contract-document-alert")
+                        .attr("transform", "translate(-27,-26)").style("pointer-events", "none");
+                    alert.append("title").text(`Falta ${d.orderDocumentType ?? "OC"}`);
+                    alert.append("circle").attr("r", 9).attr("fill", "#ff3860");
+                    alert.append("text").text("!").attr("text-anchor", "middle")
+                        .attr("dy", "0.35em").attr("fill", "white").attr("font-size", "13px").attr("font-weight", "bold");
+                }
+                if (!d.dispatchGuideUrl) {
+                    const alert = group.append("g").attr("class", "contract-document-alert")
+                        .attr("transform", "translate(27,-26)").style("pointer-events", "none");
+                    alert.append("title").text("Falta guía de despacho");
+                    alert.append("circle").attr("r", 10).attr("fill", "#f08c00");
+                    alert.append("path")
+                        .attr("d", "M-7,-4 h8 v7 h-8 z M1,-2 h3 l3,3 v2 h-6 z M-4,5 a1.5,1.5 0 1,0 0,-3 a1.5,1.5 0 1,0 0,3 M4,5 a1.5,1.5 0 1,0 0,-3 a1.5,1.5 0 1,0 0,3")
+                        .attr("fill", "none").attr("stroke", "white").attr("stroke-width", 1.2);
+                    alert.append("text").text("!").attr("x", 5).attr("y", -3)
+                        .attr("fill", "white").attr("font-size", "7px").attr("font-weight", "bold");
+                }
+            });
 
         nodeEnter
             .filter((d) => (d.alerts?.length ?? 0) > 0)

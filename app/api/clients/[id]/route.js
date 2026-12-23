@@ -26,26 +26,43 @@ export async function GET(req, { params }) {
 }
 
 export async function POST(req, { params }) {
-    const body = await req.json();
-    const { id } = await params;
-    await connectMongoDB();
-    const clientUpdated = await Client.findByIdAndUpdate(id, {
-        name: body.name,
-        completeName: body.completeName,
-        identificationId: body.identificationId,
-        identificationType: body.identificationType,
-        email: body.email,
-        address: body.address,
-        imgLogo: body.imgLogo
-    }, {
-        new: true
-    });
-    return clientUpdated
-        ? NextResponse.json(clientUpdated)
-        : NextResponse.json(
-              { error: "Client not found." },
-              { status: 404 }
-          );
+    try {
+        const body = await req.json();
+        const { id } = await params;
+        if (body.orderDocumentType !== undefined && !["OC", "HES", "EDP"].includes(body.orderDocumentType)) {
+            return NextResponse.json(
+                { error: "Selecciona un tipo de orden válido." },
+                { status: 400 }
+            );
+        }
+
+        await connectMongoDB();
+        const clientUpdated = await Client.findByIdAndUpdate(id, {
+            name: body.name,
+            completeName: body.completeName,
+            identificationId: body.identificationId,
+            identificationType: body.identificationType,
+            ...(body.orderDocumentType !== undefined ? { orderDocumentType: body.orderDocumentType } : {}),
+            email: body.email,
+            address: body.address,
+            imgLogo: body.imgLogo
+        }, {
+            new: true,
+            runValidators: true
+        });
+        return clientUpdated
+            ? NextResponse.json(clientUpdated)
+            : NextResponse.json(
+                  { error: "Client not found." },
+                  { status: 404 }
+              );
+    } catch (error) {
+        console.error("Error updating client:", error);
+        return NextResponse.json(
+            { error: "No se pudo guardar el cliente." },
+            { status: 500 }
+        );
+    }
 }
 
 export async function PUT(req, { params }) {

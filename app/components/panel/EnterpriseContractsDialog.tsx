@@ -21,6 +21,7 @@ interface EnterpriseContract {
     clientId: string;
     vendorId: string;
     title: string;
+    contractType: string | null;
     status: number;
     currency: string;
     netAmount: number;
@@ -42,6 +43,7 @@ interface ContractForm {
     newClient: ClientFormValues;
     vendorId: string;
     title: string;
+    contractType: string;
     status: string;
     currency: string;
     netAmount: string;
@@ -57,9 +59,10 @@ const NEW_CONTRACT: ContractForm = {
     newClient: EMPTY_CLIENT_VALUES,
     vendorId: "",
     title: "",
+    contractType: "",
     status: "0",
     currency: "CLP",
-    netAmount: "",
+    netAmount: "0",
     termsOfPayment: "",
 };
 
@@ -104,6 +107,7 @@ export default function EnterpriseContractsDialog({
             clientName: data?.clients.find((client) => client.id === contract.clientId)?.name ?? "Cliente no disponible",
             isNewClient: false,
             newClient: EMPTY_CLIENT_VALUES,
+            contractType: contract.contractType ?? "",
             status: String(contract.status),
             netAmount: String(contract.netAmount),
         });
@@ -144,6 +148,10 @@ export default function EnterpriseContractsDialog({
             setFormError("Selecciona un cliente o crea uno nuevo.");
             return;
         }
+        if (!["SERVICIO", "ARRIENDO", "VENTA"].includes(form.contractType)) {
+            setFormError("Selecciona un tipo de contrato.");
+            return;
+        }
         const netAmount = Number(form.netAmount);
         if (!form.netAmount.trim() || !Number.isFinite(netAmount) || netAmount < 0) {
             setFormError("Ingresa un monto neto válido.");
@@ -163,6 +171,7 @@ export default function EnterpriseContractsDialog({
                         ...(form.isNewClient ? { newClient: form.newClient ?? EMPTY_CLIENT_VALUES } : { clientId: form.clientId }),
                         vendorId: form.vendorId,
                         title: form.title,
+                        contractType: form.contractType,
                         status: Number(form.status),
                         currency: form.currency,
                         netAmount,
@@ -253,6 +262,7 @@ export default function EnterpriseContractsDialog({
                                     <span>Vendedor *</span>
                                     <select required disabled={isSaving || saved} value={form.vendorId} onChange={(event) => updateField("vendorId", event.target.value)}>
                                         <option value="">Selecciona un vendedor</option>
+                                        {form.vendorId && !data.vendors.some((vendor) => vendor.id === form.vendorId) && <option value={form.vendorId}>Vendedor del contrato</option>}
                                         {data.vendors
                                             .filter((vendor) => vendor.eligible || vendor.id === form.vendorId)
                                             .map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}
@@ -311,6 +321,15 @@ export default function EnterpriseContractsDialog({
                                     </div>
                                 )}
                                 <label className="control-panel-field control-panel-field-wide">
+                                    <span>Tipo de contrato *</span>
+                                    <select required disabled={isSaving || saved} value={form.contractType} onChange={(event) => updateField("contractType", event.target.value)}>
+                                        <option value="">Selecciona un tipo</option>
+                                        <option value="SERVICIO">Servicio</option>
+                                        <option value="ARRIENDO">Arriendo</option>
+                                        <option value="VENTA">Venta</option>
+                                    </select>
+                                </label>
+                                <label className="control-panel-field control-panel-field-wide">
                                     <span>Título *</span>
                                     <input required disabled={isSaving || saved} value={form.title} onChange={(event) => updateField("title", event.target.value)} />
                                 </label>
@@ -329,8 +348,8 @@ export default function EnterpriseContractsDialog({
                                     </select>
                                 </label>
                                 <label className="control-panel-field">
-                                    <span>Monto neto *</span>
-                                    <input required disabled={isSaving || saved} type="number" min="0" step="any" value={form.netAmount} onChange={(event) => updateField("netAmount", event.target.value)} />
+                                    <span>Monto neto (calculado desde los detalles)</span>
+                                    <input readOnly type="number" value={form.netAmount} />
                                 </label>
                                 <label className="control-panel-field">
                                     <span>Plazo de pago *</span>

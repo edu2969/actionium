@@ -2,12 +2,14 @@
 
 import { useRef, useState } from "react";
 import { getClientImageSrc } from "@/lib/clientImage";
+import type { OrderDocumentType } from "@/lib/types";
 
 export interface ClientFormValues {
     name: string;
     completeName: string;
     identificationId: string;
     identificationType: string;
+    orderDocumentType: OrderDocumentType;
     email: string;
     address: string;
     imgLogo: string;
@@ -18,6 +20,7 @@ export const EMPTY_CLIENT_VALUES: ClientFormValues = {
     completeName: "",
     identificationId: "",
     identificationType: "RUT",
+    orderDocumentType: "OC",
     email: "",
     address: "",
     imgLogo: "",
@@ -92,6 +95,25 @@ export default function ClientFields({
                 <span>Dirección</span>
                 <input autoComplete="street-address" disabled={disabled} value={values.address} onChange={(event) => onChange("address", event.target.value)} />
             </label>
+            <fieldset className="control-panel-client-mode control-panel-field-wide" disabled={disabled}>
+                <legend>Tipo de orden</legend>
+                {([
+                    { value: "OC", label: "OC - Orden de compra" },
+                    { value: "HES", label: "HES - Hoja de estado de servicio" },
+                    { value: "EDP", label: "EDP - Estado de progreso" },
+                ] as const).map(({ value, label }) => (
+                    <label key={value}>
+                        <input
+                            type="radio"
+                            name="orderDocumentType"
+                            value={value}
+                            checked={values.orderDocumentType === value}
+                            onChange={() => onChange("orderDocumentType", value)}
+                        />
+                        {label}
+                    </label>
+                ))}
+            </fieldset>
             <div className="control-panel-field control-panel-field-wide control-panel-logo-field">
                 <span>Logo del cliente</span>
                 <div className="control-panel-logo-row">

@@ -28,7 +28,14 @@ async function getEnterpriseAccess(params) {
         const self = await User.findById(session.user.id, { _id: 1, name: 1, role: 1 }).lean();
         if (self) vendors.push({ ...self, eligible: true, linked: false });
     }
-    return { vendors, userId: session.user.id };
+    return { vendors, userId: session.user.id, enterpriseId: id };
+}
+
+function contractScope(access) {
+    return { $or: [
+        { providerEnterpriseId: access.enterpriseId },
+        { providerEnterpriseId: null, vendorId: { $in: access.vendors.filter((vendor) => vendor.linked).map((vendor) => vendor._id) } },
+    ] };
 }
 
 const NEW_CLIENT_TEXT_FIELDS = ["completeName", "identificationId", "identificationType", "email", "address"];
@@ -38,11 +45,12 @@ function validNewClient(client) {
     return !!client && typeof client === "object" &&
         typeof client.name === "string" && !!client.name.trim() &&
         NEW_CLIENT_TEXT_FIELDS.every((field) => client[field] === undefined || typeof client[field] === "string") &&
+        (client.orderDocumentType === undefined || ["OC", "HES", "EDP"].includes(client.orderDocumentType)) &&
         (client.imgLogo === undefined || client.imgLogo === "" || (typeof client.imgLogo === "string" && LOGO_PATH.test(client.imgLogo) && !client.imgLogo.includes("..")));
 }
 
 function newClientFields(client) {
-    const fields = { name: client.name.trim(), imgLogo: client.imgLogo ?? "" };
+    const fields = { name: client.name.trim(), imgLogo: client.imgLogo ?? "", orderDocumentType: client.orderDocumentType ?? "OC" };
     for (const field of NEW_CLIENT_TEXT_FIELDS) fields[field] = (client[field] ?? "").trim();
     return fields;
 }
@@ -55,6 +63,7 @@ function validFields(body, vendors, requireEligible = false, allowNewClient = fa
         mongoose.isValidObjectId(body.vendorId) &&
         vendors.some((vendor) => vendor._id.toString() === body.vendorId && (!requireEligible || vendor.eligible)) &&
         typeof body.title === "string" && !!body.title.trim() &&
+        ["SERVICIO", "ARRIENDO", "VENTA"].includes(body.contractType) &&
         Number.isInteger(body.status) && body.status >= 0 && body.status <= 4 &&
         typeof body.currency === "string" && !!body.currency.trim() &&
         typeof body.netAmount === "number" && Number.isFinite(body.netAmount) && body.netAmount >= 0 &&
@@ -66,6 +75,7 @@ function contractFields(body, clientId = body.clientId) {
         clientId,
         vendorId: body.vendorId,
         title: body.title.trim(),
+        contractType: body.contractType,
         status: body.status,
         currency: body.currency.trim(),
         netAmount: body.netAmount,
@@ -79,7 +89,7 @@ export async function GET(_req, { params }) {
         if (access.error) return NextResponse.json({ error: access.error }, { status: access.status });
 
         const [contracts, clients] = await Promise.all([
-            Contract.find({ vendorId: { $in: access.vendors.filter((vendor) => vendor.linked).map((vendor) => vendor._id) } }).lean(),
+            Contract.find(contractScope(access)).lean(),
             Client.find({}, { _id: 1, name: 1, archived: 1, preferences: 1 }).lean(),
         ]);
         return NextResponse.json({
@@ -90,6 +100,7 @@ export async function GET(_req, { params }) {
                 clientId: contract.clientId?.toString() ?? "",
                 vendorId: contract.vendorId?.toString() ?? "",
                 title: contract.title,
+                contractType: contract.contractType ?? null,
                 status: contract.status,
                 currency: contract.currency,
                 netAmount: contract.netAmount,
@@ -117,19 +128,34 @@ export async function POST(req, { params }) {
         const access = await getEnterpriseAccess(params);
         if (access.error) return NextResponse.json({ error: access.error }, { status: access.status });
         const body = await req.json();
-        if (!validFields(body, access.vendors.filter((vendor) => vendor.linked)) || !mongoose.isValidObjectId(body.contractId)) {
+        if (!mongoose.isValidObjectId(body.contractId)) {
+            return NextResponse.json({ error: "Los datos del contrato no son válidos." }, { status: 400 });
+        }
+        const existing = await Contract.findOne({ _id: body.contractId, ...contractScope(access) }).lean();
+        if (!existing) return NextResponse.json({ error: "Contrato no encontrado en esta empresa." }, { status: 404 });
+        const permittedVendors = access.vendors.filter((vendor) => vendor.linked);
+        if (existing.providerEnterpriseId && existing.vendorId) permittedVendors.push({ _id: existing.vendorId });
+        if (!validFields(body, permittedVendors)) {
             return NextResponse.json({ error: "Los datos del contrato no son válidos." }, { status: 400 });
         }
         if (!await Client.exists({ _id: body.clientId })) {
             return NextResponse.json({ error: "El cliente no existe." }, { status: 400 });
         }
+        if (existing.equipmentDetailsManaged &&
+            (String(existing.clientId) !== body.clientId || String(existing.vendorId) !== body.vendorId ||
+             existing.currency !== body.currency.trim() || existing.contractType !== body.contractType)) {
+            return NextResponse.json({ error: "No se puede cambiar cliente, vendedor, moneda o tipo de un contrato con detalles de equipo." }, { status: 409 });
+        }
+        const fields = contractFields(body);
+        if (existing.equipmentDetailsManaged) delete fields.netAmount;
         const contract = await Contract.findOneAndUpdate(
-            { _id: body.contractId, vendorId: { $in: access.vendors.map((vendor) => vendor._id) } },
-            { $set: contractFields(body) },
+            { _id: body.contractId, ...contractScope(access),
+              equipmentDetailsManaged: existing.equipmentDetailsManaged ? true : { $ne: true } },
+            { $set: fields },
             { new: true, runValidators: true }
         );
         if (!contract) {
-            return NextResponse.json({ error: "Contrato no encontrado en esta empresa." }, { status: 404 });
+            return NextResponse.json({ error: "El contrato cambió; vuelve a cargarlo." }, { status: 409 });
         }
 
         return NextResponse.json({ id: contract._id.toString() });
@@ -157,6 +183,9 @@ export async function PUT(req, { params }) {
         try {
             contract = await Contract.create({
                 ...contractFields(body, newClient ? newClient._id : body.clientId),
+                netAmount: 0,
+                equipmentDetailsManaged: true,
+                providerEnterpriseId: access.enterpriseId,
                 identifier: await Contract.countDocuments() + 1,
                 creatorId: access.userId,
                 createdAt: new Date(),

@@ -12,6 +12,7 @@ type ClientFormType = {
     completeName: string,
     identificationId: string,
     identificationType: string,
+    orderDocumentType: 'OC' | 'HES' | 'EDP',
     email: string,
     address: string,
     imgLogo: string
@@ -172,6 +173,9 @@ import { Types } from 'mongoose';
 // ============================================
 
 // Notificación de contrato
+export type ContractType = 'SERVICIO' | 'ARRIENDO' | 'VENTA';
+export type OrderDocumentType = 'OC' | 'HES' | 'EDP';
+
 export interface ContractNotification {
     type: string;
     message: string;
@@ -185,6 +189,12 @@ export interface DashboardContract {
     profitability: number | null;
     netAmount: number;
     currency: string;
+    contractType: ContractType | null;
+    orderDocumentType: OrderDocumentType;
+    purchaseOrderUrl: string | null;
+    purchaseOrderName: string | null;
+    dispatchGuideUrl: string | null;
+    dispatchGuideName: string | null;
     notifications: ContractNotification[];
     notificationCount: number;
 }
@@ -246,6 +256,7 @@ export interface LeanClient {
     _id: Types.ObjectId;
     name: string;
     imgLogo?: string;
+    orderDocumentType?: OrderDocumentType;
     archived?: boolean;
     preferences?: ClientPreferences;
     [key: string]: any;
@@ -256,12 +267,18 @@ export interface LeanContract {
     _id: Types.ObjectId;
     clientId: Types.ObjectId;
     vendorId?: Types.ObjectId;
+    providerEnterpriseId?: Types.ObjectId | null;
     title: string;
     identifier: number;
     status: number;
     netAmount: number;
     currency?: string;
     balance?: number;
+    contractType?: ContractType | null;
+    purchaseOrderUrl?: string | null;
+    purchaseOrderName?: string | null;
+    dispatchGuideUrl?: string | null;
+    dispatchGuideName?: string | null;
     [key: string]: any;
 }
 
@@ -340,6 +357,12 @@ export interface ProcessedContract {
     profitability: number | null;
     netAmount: number;
     currency: string;
+    contractType: ContractType | null;
+    orderDocumentType: OrderDocumentType;
+    purchaseOrderUrl: string | null;
+    purchaseOrderName: string | null;
+    dispatchGuideUrl: string | null;
+    dispatchGuideName: string | null;
     notifications: ContractNotification[];
     notificationCount: number;
 }

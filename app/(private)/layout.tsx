@@ -5,6 +5,7 @@ import Nav from '@/app/components/Nav'
 import AuthProvider from '../providers/AuthProvider'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { QueryProvider } from '../providers/QueryProvider'
+import PanelWorkspace from '@/app/components/panel/PanelWorkspace'
 
 const genos = Genos({ subsets: ['latin'] })
 
@@ -24,7 +25,7 @@ export default async function RootLayout({
       <body className={genos.className}>
         <QueryProvider>
           <AuthProvider>
-            {children}
+            <PanelWorkspace>{children}</PanelWorkspace>
             <Nav />
           </AuthProvider>
         </QueryProvider>

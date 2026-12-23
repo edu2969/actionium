@@ -59,9 +59,11 @@ export async function GET(request: NextRequest): Promise<NextResponse<DashboardR
         const processClient = async (client: LeanClient, contracts: LeanContract[]): Promise<DashboardClient> => {
                 const contractsWithData: ProcessedContract[] = await Promise.all(
                     contracts.map(async (contract: LeanContract) => {
-                        const projects = await Project.find({
-                            contractId: contract._id
-                        }).lean() as unknown as LeanProject[];
+                        const projects = session.user.role === USER_ROLE.holding
+                            ? []
+                            : await Project.find({
+                                contractId: contract._id
+                            }).lean() as unknown as LeanProject[];
 
                         const projectsWithTasks = await Promise.all(
                             projects.map(async (project: LeanProject) => {
@@ -148,6 +150,12 @@ export async function GET(request: NextRequest): Promise<NextResponse<DashboardR
                                 contract.currency || 'CLP'
                             ),
                             netAmount: contract.netAmount,
+                            contractType: contract.contractType ?? null,
+                            orderDocumentType: client.orderDocumentType ?? "OC",
+                            purchaseOrderUrl: contract.purchaseOrderUrl ?? null,
+                            purchaseOrderName: contract.purchaseOrderName ?? null,
+                            dispatchGuideUrl: contract.dispatchGuideUrl ?? null,
+                            dispatchGuideName: contract.dispatchGuideName ?? null,
                             notifications: notifications.slice(0, 3),
                             notificationCount: notifications.length
                         };
@@ -218,7 +226,10 @@ export async function GET(request: NextRequest): Promise<NextResponse<DashboardR
                 vendors.map((vendor) => [vendor._id.toString(), vendor.clientId.toString()])
             );
             const contracts = (await Contract.find({
-                vendorId: { $in: vendors.map((vendor) => vendor._id) }
+                $or: [
+                    { providerEnterpriseId: { $in: clients.map((client) => client._id) } },
+                    { providerEnterpriseId: null, vendorId: { $in: vendors.map((vendor) => vendor._id) } },
+                ]
             }).lean()) as unknown as LeanContract[];
             const relatedIds = contracts
                 .filter((contract) => contract.clientId)
@@ -229,7 +240,8 @@ export async function GET(request: NextRequest): Promise<NextResponse<DashboardR
             clientsWithData = await Promise.all(clients.map(async (enterprise) => {
                 const enterpriseId = enterprise._id.toString();
                 const enterpriseContracts = contracts.filter((contract) =>
-                    contract.vendorId && vendorEnterprise.get(contract.vendorId.toString()) === enterpriseId
+                    (contract.providerEnterpriseId?.toString() ??
+                        (contract.vendorId && vendorEnterprise.get(contract.vendorId.toString()))) === enterpriseId
                 );
                 const associated = relatedClients.filter((client) =>
                     enterpriseContracts.some((contract) => contract.clientId?.toString() === client._id.toString())

@@ -32,6 +32,9 @@ export async function GET(req) {
             clientName: cliente?.name ?? '',
             identifier: c.identifier,
             title: c.title,
+            contractType: c.contractType ?? null,
+            purchaseOrderUrl: c.purchaseOrderUrl ?? null,
+            dispatchGuideUrl: c.dispatchGuideUrl ?? null,
             status: c.status,
             currency: c.currency,
             netAmount: c.netAmount,
@@ -49,6 +52,9 @@ export async function POST(req) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     const body = await req.json();
+    if (!["SERVICIO", "ARRIENDO", "VENTA"].includes(body.contractType)) {
+        return NextResponse.json({ error: "Selecciona un tipo de contrato válido." }, { status: 400 });
+    }
     await connectMongoDB();
     if (session.user.role === USER_ROLE.holding) {
         if (
@@ -66,10 +72,23 @@ export async function POST(req) {
         ) {
             return NextResponse.json({ error: "El vendedor no pertenece a una empresa del holding." }, { status: 403 });
         }
+        body.providerEnterpriseId = enterpriseId;
     } else if (body.enterpriseId) {
         return NextResponse.json({ error: "Empresa inválida." }, { status: 403 });
+    } else {
+        delete body.providerEnterpriseId;
     }
     delete body.enterpriseId;
+    delete body.purchaseOrderUrl;
+    delete body.purchaseOrderName;
+    delete body.dispatchGuideUrl;
+    delete body.dispatchGuideName;
+    if (session.user.role === USER_ROLE.holding) {
+        body.netAmount = 0;
+        body.equipmentDetailsManaged = true;
+    } else {
+        delete body.equipmentDetailsManaged;
+    }
     const contract = new Contract(body);    
     const contractCount = await Contract.countDocuments();
     contract.identifier = contractCount + 1;

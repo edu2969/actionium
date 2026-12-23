@@ -15,6 +15,8 @@ import { getClientImageSrc } from "@/lib/clientImage";
 import { USER_ROLE } from "@/app/utils/constants";
 import ClientFields, { EMPTY_CLIENT_VALUES, type ClientFormValues } from "./ClientFields";
 import EnterpriseContractsDialog from "./EnterpriseContractsDialog";
+import ContractDocuments from "./ContractDocuments";
+import ContractDetails from "./ContractDetails";
 import ProjectWorkflowPanel, {
     type WorkflowSprint,
     type WorkflowTask,
@@ -305,7 +307,7 @@ export default function ControlPanel({
         error: latestProjectError,
     } = useQuery<{ project: LatestActiveProject | null }>({
         queryKey: ["contract-latest-active-project", selectedContractId],
-        enabled: Boolean(selectedContractId),
+        enabled: Boolean(selectedContractId) && companyData.viewerRole !== USER_ROLE.holding,
         queryFn: async () => {
             const response = await fetch(
                 `/api/contracts/${encodeURIComponent(selectedContractId!)}/active-project`
@@ -836,6 +838,7 @@ export default function ControlPanel({
                 completeName: result.client.completeName ?? "",
                 identificationId: result.client.identificationId ?? "",
                 identificationType: result.client.identificationType ?? "",
+                orderDocumentType: result.client.orderDocumentType ?? "OC",
                 email: result.client.email ?? "",
                 address: result.client.address ?? "",
                 imgLogo: result.client.imgLogo ?? "",
@@ -1306,7 +1309,9 @@ export default function ControlPanel({
     return (
         <>
             <aside
-                className={`control-panel${isVisible ? " is-visible" : ""}`}
+                className={`control-panel${isVisible ? " is-visible" : ""}${
+                    selectedContract && selectedClient && contractPanelView === "details" ? " is-contract-details" : ""
+                }`}
                 aria-hidden={!isVisible}
                 aria-label="Información del nodo"
                 inert={!isVisible}
@@ -1324,9 +1329,31 @@ export default function ControlPanel({
                 >
                     ×
                 </button>
+                {selectedContract && selectedClient && contractPanelView === "details" && (
+                    <div className="contract-summary-status">
+                        <div
+                            className="contract-notification-control"
+                            title={`${selectedContract.notificationCount} notificaciones`}
+                            aria-label={`${selectedContract.notificationCount} notificaciones`}
+                        >
+                            <FiBell aria-hidden="true" />
+                            <span className="contract-notification-badge">
+                                {selectedContract.notificationCount}
+                            </span>
+                        </div>
+                        <span
+                            className={`contract-status-indicator${selectedContract.status === "active" ? " is-active" : ""}`}
+                        >
+                            <span aria-hidden="true" />
+                            {selectedContract.status === "active" ? "Activo" : "No activo"}
+                        </span>
+                    </div>
+                )}
                 <div
                     className={`control-panel-content${
                         contractPanelView === "edit-task" ? " is-task-editor" : ""
+                    }${
+                        selectedContract && contractPanelView === "details" ? " is-contract-details" : ""
                     }`}
                 >
                     {selectedContract &&
@@ -2216,52 +2243,40 @@ export default function ControlPanel({
                     ) : selectedContract && selectedClient ? (
                         <>
                             <section className="contract-summary-card" aria-label="Resumen del contrato">
-                                <p className="control-panel-kicker">Contrato · {selectedContract.name}</p>
+                                <div className="flex gap-2">
+                                    <div>
+                                        <p className="w-20 text-center text-xs bg-[#ffec00] text-neutral-900 rounded-sm px-2 py-0 uppercase">{selectedContract.status}</p>
+                                    </div>
+                                    {selectedContract.contractType && (
+                                        <div>
+                                            <p className="w-20 text-center text-xs bg-[#00d4ff] text-neutral-900 rounded-sm px-2 py-0">{selectedContract.contractType}</p>
+                                        </div>
+                                    )}
+                                </div>
                                 <div className="contract-summary-client">
                                     <h2>{selectedClient.name}</h2>
-                                    <div className="contract-summary-status">
-                                        <div
-                                            className="contract-notification-control"
-                                            title={`${selectedContract.notificationCount} notificaciones`}
-                                            aria-label={`${selectedContract.notificationCount} notificaciones`}
-                                        >
-                                            <FiBell aria-hidden="true" />
-                                            <span className="contract-notification-badge">
-                                                {selectedContract.notificationCount}
-                                            </span>
-                                        </div>
-                                        <span
-                                            className={`contract-status-indicator${selectedContract.status === "active" ? " is-active" : ""}`}
-                                        >
-                                            <span aria-hidden="true" />
-                                            {selectedContract.status === "active" ? "Activo" : "No activo"}
-                                        </span>
-                                    </div>
                                 </div>
+                                <p className="control-panel-kicker">Contrato · {selectedContract.name}</p>
                                 <dl className="contract-summary-metrics">
                                     <div>
-                                        <dt>Monto neto anual</dt>
+                                        <dt>{companyData.viewerRole === USER_ROLE.holding ? "Monto neto" : "Monto neto anual"}</dt>
                                         <dd>
-                                            {selectedContract.currency} ${" "}
-                                            {new Intl.NumberFormat("es-CL", {
+                                            <span>{selectedContract.currency}</span>
+                                            <strong>${" "}{new Intl.NumberFormat("es-CL", {
                                                 maximumFractionDigits: 1,
-                                            }).format(selectedContract.netAmount / 1_000_000)}{" "}
-                                            M
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt>Rentabilidad anual (margen)</dt>
-                                        <dd>
-                                            {selectedContract.profitability == null
-                                                ? "No disponible"
-                                                : `${new Intl.NumberFormat("es-CL", {
-                                                      maximumFractionDigits: 1,
-                                                  }).format(selectedContract.profitability)}%`}
+                                            }).format(selectedContract.netAmount / 1_000_000)}</strong>
+                                            <span>M</span>
                                         </dd>
                                     </div>
                                 </dl>
+                                {(selectedContract.contractType === "ARRIENDO" || selectedContract.contractType === "VENTA") && (
+                                    <ContractDocuments key={selectedContract.id} contract={selectedContract} />
+                                )}
                             </section>
-                            <fieldset className="contract-projects-fieldset">
+
+                            {companyData.viewerRole === USER_ROLE.holding ? (
+                                <ContractDetails key={selectedContract.id} contractId={selectedContract.id} contractType={selectedContract.contractType} currency={selectedContract.currency} />
+                            ) : <fieldset className="contract-projects-fieldset">
                                 <legend>PROYECTOS</legend>
                                 <div className="contract-latest-project">
                                     <div className="contract-latest-project-header">
@@ -2372,7 +2387,7 @@ export default function ControlPanel({
                                         </p>
                                     )}
                                 </div>
-                            </fieldset>
+                            </fieldset>}
                         </>
                     ) : selectedClient && companyData.viewerRole === USER_ROLE.holding && !selectedClient.parentEnterpriseId ? (
                         renderEnterpriseDetails(selectedClient)

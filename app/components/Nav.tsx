@@ -77,6 +77,12 @@ export default function Nav() {
                             </div>
                         </Link>
 
+                        {role === 2 && <Link href="/equipos" onClick={() => setMenuActivo(false)}>
+                            <div className="flex items-center rounded-lg p-3 transition-all hover:bg-[#08F2F1]/15 hover:text-white">
+                                <span className="ml-3 text-2xl">Equipos</span>
+                            </div>
+                        </Link>}
+
                         <Link
                             href="/about"
                             onClick={() => setMenuActivo(false)}

@@ -14,9 +14,35 @@ const contractSchema = new Schema(
       type: Schema.Types.ObjectId,
       ref: "User",
     },
+    providerEnterpriseId: {
+      type: Schema.Types.ObjectId,
+      ref: "Client",
+      default: null,
+    },
     title: {
       type: String,
       required: true,
+    },
+    contractType: {
+      type: String,
+      enum: ["SERVICIO", "ARRIENDO", "VENTA"],
+      default: null,
+    },
+    purchaseOrderUrl: {
+      type: String,
+      default: null,
+    },
+    purchaseOrderName: {
+      type: String,
+      default: null,
+    },
+    dispatchGuideUrl: {
+      type: String,
+      default: null,
+    },
+    dispatchGuideName: {
+      type: String,
+      default: null,
     },
     status: {
       type: Number,
@@ -29,6 +55,10 @@ const contractSchema = new Schema(
     netAmount: {
       type: Number,
       required: true,
+    },
+    equipmentDetailsManaged: {
+      type: Boolean,
+      default: false,
     },
     termsOfPayment: {
       type: String,

@@ -22,6 +22,11 @@ const clientSchema = new Schema(
     identificationType: {
       type: String,
     },
+    orderDocumentType: {
+      type: String,
+      enum: ["OC", "HES", "EDP"],
+      default: "OC",
+    },
     email: {
       type: String,
     },
